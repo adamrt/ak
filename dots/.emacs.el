@@ -1,4 +1,4 @@
-;;; emacs.el --- built-ins plus Evil, Magit, Consult and Eat. -*- lexical-binding: t; -*-
+;;; emacs.el --- native Emacs with a few choice packages. -*- lexical-binding: t; -*-
 
 ;;;; Identity
 (setq user-full-name "Adam Patterson"
@@ -6,13 +6,9 @@
 
 ;;;; Packages
 (require 'package)
-(add-to-list 'package-archives
-             '("nongnu-devel" . "https://elpa.nongnu.org/nongnu-devel/") t)
-(package-initialize)
-
-(unless package-archive-contents
-  (package-refresh-contents))
-
+;; Only the two Git utilities below are explicitly pinned to MELPA.
+(add-to-list 'package-archives '("melpa" . "https://melpa.org/packages/") t)
+(setq package-archive-priorities '(("gnu" . 10) ("nongnu" . 10) ("melpa" . 0)))
 (require 'use-package)
 (setq use-package-always-ensure t)
 
@@ -32,6 +28,7 @@
 
 ;; One binding to rule them all! Steve Yegge
 (global-set-key (kbd "C-w") #'backward-kill-word)
+(global-set-key (kbd "C-x C-k") #'kill-region)
 
 ;;;; macOS
 (when (eq system-type 'darwin)
@@ -48,7 +45,6 @@
         ns-right-option-modifier 'none
         delete-by-moving-to-trash t
         trash-directory "~/.Trash")
-
 
   ;; Bring Emacs to the front once startup finishes.
   (add-hook 'window-setup-hook
@@ -83,43 +79,55 @@
       recentf-max-saved-items 200)
 
 (global-auto-revert-mode 1)
-;; (electric-pair-mode 1)
 (recentf-mode 1)
 (savehist-mode 1)
 (save-place-mode 1)
 (winner-mode 1)
 (repeat-mode 1)
 (global-hl-line-mode 1)
-
-;; Shared setup for every programming mode.
-(defun my/prog-setup ()
-  (add-hook 'before-save-hook #'delete-trailing-whitespace nil t)
-  (hs-minor-mode 1))                    ; folding; Evil's za/zc/zo use it
-(add-hook 'prog-mode-hook #'my/prog-setup)
+(delete-selection-mode 1)
+(setq scroll-margin 8)
 
 ;;;; Completion
-(setq completion-styles '(basic flex)
-      completion-auto-help nil
-      tab-always-indent 'complete)
-(fido-vertical-mode 1)
-;; TAB in the minibuffer accepts the top candidate (directories get a trailing /).
-(define-key icomplete-minibuffer-map (kbd "TAB") #'icomplete-force-complete)
-(global-set-key (kbd "M-/") #'hippie-expand)
+(setq completion-auto-help nil
+      tab-always-indent 'complete
+      read-buffer-completion-ignore-case t
+      read-file-name-completion-ignore-case t
+      completion-ignore-case t)
 
-;;;; Navigation: project, xref, tags
+(use-package vertico
+  :config
+  (vertico-mode 1)
+  (require 'vertico-repeat)
+  (add-hook 'minibuffer-setup-hook #'vertico-repeat-save))
+
+(use-package orderless
+  :init
+  (setq completion-styles '(orderless basic)
+        completion-category-defaults nil
+        completion-category-overrides
+        '((file (styles partial-completion basic)))))
+
+(use-package marginalia
+  :config
+  (marginalia-mode 1))
+
+;;;; Navigation: project and xref
 (require 'project)
 (when (executable-find "rg")
   (setq xref-search-program 'ripgrep))
 (setq xref-prompt-for-identifier nil
-      etags-regen-file-extensions '("c" "h" "go" "py")
-      etags-regen-program-options '("--declarations")
       project-switch-commands #'magit-project-status)
-(etags-regen-mode 1)
 
-;; semantic-symref-filepattern-alist doesn't include c-ts-mode
-(with-eval-after-load 'semantic/symref/grep
-  (add-to-list 'semantic-symref-filepattern-alist
-               '(c-ts-mode "*.[ch]")))
+;;;; LSP support
+(use-package eglot
+  :ensure nil
+  :hook ((c-mode . eglot-ensure)
+         (c-ts-mode . eglot-ensure)
+         (go-ts-mode . eglot-ensure))
+  :custom
+  (eglot-autoshutdown t)
+  (eglot-ignored-server-capabilities '(:inlayHintProvider)))
 
 ;;;; Compile
 (setq compilation-scroll-output 'first-error
@@ -152,10 +160,7 @@
 
 (defun my/go-setup ()
   (setq-local indent-tabs-mode t
-              tab-width 4
-              compile-command "go build ./... && go vet ./...")
-  ;; gofmt owns whitespace; don't also run the generic trimmer.
-  (remove-hook 'before-save-hook #'delete-trailing-whitespace t)
+              tab-width 4)
   (add-hook 'before-save-hook #'my/gofmt-buffer nil t))
 (add-hook 'go-ts-mode-hook #'my/go-setup)
 
@@ -164,7 +169,7 @@
       ediff-split-window-function #'split-window-horizontally)
 
 ;; No vc UI or keys (Magit does git). The Git backend stays because
-;; project.el uses it to find project roots; restrict it to Git only.
+;; project.el uses it to find project roots. Restrict it to Git only.
 (setq vc-handled-backends '(Git))
 
 ;;;; Unix modes / Dired
@@ -173,13 +178,9 @@
 
 (setq dired-dwim-target t
       dired-listing-switches "-alh"
+      dired-recursive-copies 'always
+      dired-recursive-deletes 'top
       dired-kill-when-opening-new-dired-buffer t)
-
-;;;; Helper commands
-(defun my/find-init-file ()
-  "Open the init file."
-  (interactive)
-  (find-file user-init-file))
 
 ;;;; GPG
 ;; Signed git commits (from Magit) ask for the GPG passphrase in the
@@ -190,48 +191,12 @@
   (setq epg-pinentry-mode 'loopback)   ; Emacs's own GPG use prompts here too
   (pinentry-start))
 
-;;;; Evil
-(use-package evil
-  :pin nongnu-devel
-  :init
-  (setq evil-want-integration t
-        evil-want-keybinding nil
-        evil-want-C-u-scroll t
-        evil-want-Y-yank-to-eol t
-        evil-undo-system 'undo-redo
-        evil-split-window-below t
-        evil-vsplit-window-right t
-        evil-disable-insert-state-bindings t)
-  :config
-  (evil-mode 1))
-
-(use-package evil-collection
-  :pin nongnu-devel
-  :after evil
-  :init
-  (setq evil-collection-key-blacklist '("SPC"))
-  :config
-  (evil-collection-init))
-
-;;;; Leader key (core; bindings are at the end)
-(defvar my/leader-map (make-sparse-keymap) "Doom-style leader keymap.")
-
-(dolist (map (list evil-normal-state-map evil-visual-state-map evil-motion-state-map))
-  (define-key map (kbd "SPC") my/leader-map))
-
-(defun my/leader-bind (&rest pairs)
-  "Bind alternating KEY DEF arguments under the leader map."
-  (while pairs
-    (define-key my/leader-map (kbd (pop pairs)) (pop pairs))))
-
 ;;;; Terminal (Eat)
 ;; Input modes (switch inside an Eat buffer):
 ;;   semi-char  default; most keys go to the shell, C-c/C-x/M-x reach Emacs
 ;;   C-c M-d    char mode: every key goes to the terminal (vim, htop); M-RET exits
 ;;   C-c C-e    emacs mode: freeze output to scroll, search, copy; C-c C-j returns
 ;;   C-c C-l    line mode: edit the command line in Emacs, RET sends it
-;; Evil: type in insert state, navigate output in normal state.  If ESC
-;; collides with a program like vim, use char mode.
 ;; Shell integration (dir tracking, prompt jumps): add to ~/.zshrc
 ;;   [ -n "$EAT_SHELL_INTEGRATION_DIR" ] && source "$EAT_SHELL_INTEGRATION_DIR/zsh"
 (use-package eat
@@ -247,13 +212,6 @@
                (display-buffer-reuse-window display-buffer-at-bottom)
                (window-height . 0.35)))
 
-(defun my/terminal-toggle ()
-  "Open the project terminal, or close its window if it's selected."
-  (interactive)
-  (if (derived-mode-p 'eat-mode)
-      (delete-window)
-    (eat-project)))
-
 (defun my/eat-close-window (process)
   "Close the window that showed PROCESS's buffer once the shell exits."
   (let ((win (get-buffer-window (process-buffer process))))
@@ -266,23 +224,10 @@
 (add-hook 'eat-exit-hook #'my/eat-close-window)
 
 ;;;; Consult
-;; Built-in Emacs has no live search. project-find-regexp makes you type the
-;; whole query before showing results, and the built-in buffer/xref/imenu
-;; prompts can't preview where a choice will take you.
-;;
-;; Consult adds:
-;;   - consult-ripgrep (SPC /): project search that re-runs rg as you type
-;;   - live preview of the location as you move through any candidate list
-;;   - consult-buffer (SPC ,): buffers, recent files, and project files
-;;   - consult-line (SPC s s): every match in the buffer as a list
-;;   - pickers with preview for xref, imenu, and flymake results
-;;
-;; It builds on the standard completing-read, so it works with fido as-is.
 (use-package consult
-  :config
+  :init
   (setq xref-show-xrefs-function #'consult-xref
         xref-show-definitions-function #'consult-xref
-        ;; In-buffer completion (TAB in code) uses the minibuffer UI.
         completion-in-region-function #'consult-completion-in-region))
 
 ;;;; Magit
@@ -291,52 +236,97 @@
   (setq magit-display-buffer-function #'magit-display-buffer-same-window-except-diff-v1
         magit-diff-refine-hunk t))     ; word-level highlights in the current hunk
 
-;; Magit binds SPC itself; make it the leader there too.
-(with-eval-after-load 'magit
-  (dolist (map (list magit-mode-map
-                     magit-status-mode-map
-                     magit-log-mode-map
-                     magit-diff-mode-map
-                     magit-revision-mode-map))
-    (define-key map (kbd "SPC") nil)
-    (evil-define-key '(normal visual motion) map (kbd "SPC") my/leader-map)))
+;;;; Git utilities
+(use-package git-timemachine
+  :pin melpa
+  :commands git-timemachine-toggle)
 
-;;;; Leader bindings
-;; Conventions: d = close (buffer, window), k = kill a group of buffers,
-;; x = forget/discard (project entry, bookmark, compilation),
-;; capital letter = bigger variant.
+(use-package browse-at-remote
+  :pin melpa
+  :commands (browse-at-remote browse-at-remote-kill))
+
+;; Prefer broader text expansion to the default dabbrev-expand.
+(keymap-global-set "M-/" #'hippie-expand)
+
+;;;; Move lines and regions
+(use-package move-text
+  :bind (("M-p" . move-text-up)
+         ("M-n" . move-text-down)))
+
+;; Expand region
+(use-package expand-region
+  :bind (("C-=" . er/expand-region)
+         ("C--" . er/contract-region)
+         ("M-i" . er/mark-inside-pairs)
+         ("M-o" . er/mark-outside-pairs)
+         ("M-I" . er/mark-inside-quotes)
+         ("M-O" . er/mark-outside-quotes)))
+
+;;;; Doom-inspired leader (native Emacs, no Evil or General)
+;; Extend the existing C-c prefix instead of replacing its keymap.
+(defvar my/leader-map (lookup-key (current-global-map) (kbd "C-c"))
+  "Personal command bindings within the standard C-c prefix.")
+
+;; Explicit submaps make the hierarchy easy to extend.
+(dolist (group '(("b" . "buffer") ("f" . "file") ("p" . "project")
+                 ("s" . "search") ("r" . "replace") ("c" . "code")
+                 ("g" . "git") ("g o" . "browse remote")
+                 ("w" . "window") ("m" . "marks") ("t" . "toggle")
+                 ("o" . "open") ("e" . "edit") ("q" . "quit")))
+  (define-key my/leader-map (kbd (car group)) (make-sparse-keymap))
+  (which-key-add-key-based-replacements
+    (concat "C-c " (car group)) (cdr group)))
+
+(defun my/leader-bind (&rest pairs)
+  "Bind alternating KEY and COMMAND arguments under C-c."
+  (while pairs
+    (define-key my/leader-map (kbd (pop pairs)) (pop pairs))))
+
 (my/leader-bind
- ;; Top level
+ ;; Fast access: intentional shortcuts for the most frequent commands.
  "SPC" #'project-find-file
  "."   #'find-file
  ","   #'consult-buffer
  "/"   #'consult-ripgrep
+ "'"   #'vertico-repeat
  ":"   #'execute-extended-command
  "u"   #'universal-argument
  "h"   help-map
 
- ;; b: buffer
+ ;; Buffers
  "b b" #'consult-buffer
+ "b B" #'consult-buffer-other-window
  "b i" #'ibuffer
  "b n" #'next-buffer
- "b l" #'evil-switch-to-windows-last-buffer
  "b p" #'previous-buffer
- "b r" #'revert-buffer
+ "b l" (lambda ()
+          "Switch to the most recently used other buffer."
+          (interactive)
+          (switch-to-buffer (other-buffer (current-buffer) t)))
  "b d" #'kill-current-buffer
+ "b s" #'save-some-buffers
 
- ;; f: file
+ ;; Files
  "f f" #'find-file
  "f r" #'consult-recent-file
  "f s" #'save-buffer
  "f S" #'write-file
  "f R" #'rename-visited-file
- "f c" #'my/find-init-file
- "f y" (lambda () (interactive) (kill-new (buffer-file-name)))
+ "f c" (lambda ()
+          "Open the init file."
+          (interactive)
+          (find-file user-init-file))
+ "f y" (lambda ()
+          "Copy the visited file's absolute path."
+          (interactive)
+          (kill-new (or buffer-file-name (user-error "Not visiting a file"))))
 
- ;; p: project
+ ;; Projects
  "p p" #'project-switch-project
- "p f" #'project-find-file
- "p s" (lambda () (interactive) (project-save-some-buffers t))
+ "p s" (lambda ()
+          "Save all modified project buffers."
+          (interactive)
+          (project-save-some-buffers t))
  "p b" #'consult-project-buffer
  "p d" #'project-dired
  "p c" #'project-compile
@@ -344,76 +334,69 @@
  "p k" #'project-kill-buffers
  "p x" #'project-forget-project
 
- ;; s: search
+ ;; Search and navigation
  "s s" #'consult-line
+ "s S" #'consult-line-multi
  "s o" #'occur
  "s i" #'consult-imenu
+ "s I" #'consult-imenu-multi
  "s p" #'consult-ripgrep
+ "s m" #'consult-mark
+ "s M" #'consult-global-mark
+ "s k" #'consult-keep-lines
+ "s f" #'consult-focus-lines
 
- ;; r: replace
- "r r" #'query-replace
- "r R" #'query-replace-regexp
- "r p" #'project-query-replace-regexp
- "r s" #'xref-find-references-and-replace   ; rename symbol at point
-
- ;; c: code
- "c d" #'xref-find-definitions
- "c r" #'xref-find-references
+ ;; Code
+ "c A" #'eglot-code-actions
+ "c C" #'recompile
+ "c D" #'xref-find-references
+ "c E" #'consult-flymake
+ "c F" #'eglot-format-buffer
  "c a" #'xref-find-apropos
  "c b" #'xref-go-back
- "c f" #'xref-go-forward
- "c k" #'eldoc-doc-buffer
  "c c" #'project-compile
- "c C" #'recompile
- "c x" #'kill-compilation
+ "c d" #'xref-find-definitions
+ "c e" #'consult-compile-error
+ "c f" #'xref-go-forward
+ "c h" #'hs-toggle-hiding
+ "c k" #'eldoc-doc-buffer
  "c n" #'next-error
+ "c o" #'ff-find-other-file
  "c p" #'previous-error
- "c o" #'ff-find-other-file                 ; toggle .c <-> .h
+ "c r" #'eglot-rename
+ "c x" #'kill-compilation
 
- ;; g: git
+ ;; Git
  "g g" #'magit-status
  "g b" #'magit-blame-addition
+ "g t" #'git-timemachine-toggle
+ "g o" #'browse-at-remote
 
- ;; w: window
- "w v" #'evil-window-vsplit
- "w s" #'evil-window-split
- "w h" #'evil-window-left
- "w j" #'evil-window-down
- "w k" #'evil-window-up
- "w l" #'evil-window-right
+ ;; Windows (no arrow keys required)
+ "w h" #'windmove-left
+ "w j" #'windmove-down
+ "w k" #'windmove-up                    ;
+ "w l" #'windmove-right
  "w =" #'balance-windows
  "w u" #'winner-undo
  "w r" #'winner-redo
  "w d" #'delete-window
  "w o" #'delete-other-windows
 
- ;; m: marks / bookmarks
- "m m" #'bookmark-set
- "m j" #'bookmark-jump
- "m l" #'bookmark-bmenu-list
- "m x" #'bookmark-delete
-
- ;; t: toggle
- "t l" #'display-line-numbers-mode
- "t w" #'visual-line-mode
- "t h" #'hs-toggle-all
- "t r" #'read-only-mode
-
- ;; o: open
- "o d" #'dired-jump
- "o t" #'my/terminal-toggle ; project terminal; press again to hide
- "o T" #'eat                ; general terminal; SPC u SPC o T for another
-
- ;; q: quit
- "q q" #'save-buffers-kill-terminal
- "q r" #'restart-emacs)
-
-(which-key-add-key-based-replacements
-  "SPC b" "buffer"   "SPC f" "file"    "SPC p" "project"
-  "SPC s" "search"   "SPC r" "replace" "SPC c" "code"
-  "SPC g" "git"      "SPC w" "window"  "SPC m" "marks"
-  "SPC t" "toggle"   "SPC o" "open"    "SPC h" "help"
-  "SPC q" "quit")
+ ;; Open modes
+ "o t" (lambda ()
+          "Open the project terminal or hide its window."
+          (interactive)
+          (if (and (derived-mode-p 'eat-mode) (not (one-window-p)))
+              (delete-window)
+            (if (derived-mode-p 'eat-mode)
+                (bury-buffer)
+              (eat-project))))
+ "o T" #'eat
+ "o i" #'ielm
+ "o a" #'org-agenda
+ "o y" #'consult-yank-pop
+ "o s" #'whitespace-mode)
 
 ;;;; Custom file (keeps Customize output out of this file)
 (load custom-file 'noerror 'nomessage)
