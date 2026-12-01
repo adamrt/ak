@@ -26,9 +26,12 @@
 (setq-default indent-tabs-mode nil
               fill-column 80)
 
+;; Backwards kill word if region not selected
+(setq kill-region-dwim 'emacs-word) ;; Emacs 31
+
 ;; One binding to rule them all! Steve Yegge
-(global-set-key (kbd "C-w") #'backward-kill-word)
-(global-set-key (kbd "C-x C-k") #'kill-region)
+;; (global-set-key (kbd "C-w") #'backward-kill-word)
+;; (global-set-key (kbd "C-x C-k") #'kill-region)
 
 ;;;; macOS
 (when (eq system-type 'darwin)
