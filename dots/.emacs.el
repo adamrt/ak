@@ -70,7 +70,7 @@
           ((find-font (font-spec :family "Berkeley Mono")) "Berkeley Mono")
           ((find-font (font-spec :family "JetBrains Mono")) "JetBrains Mono")
           (t (error "Install Berkeley Mono or JetBrains Mono")))))
-    (set-face-attribute 'default nil :family family :height 180)))
+    (set-face-attribute 'default nil :family family :height 140)))
 
 (setopt mode-line-collapse-minor-modes t) ; one button instead of every lighter
 (column-number-mode 1)
